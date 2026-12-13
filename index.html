@@ -1,0 +1,213 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<style>body{margin:0}</style>
+<title>Lost Island</title>
+<meta name="claude:search" content="Lost Island is a side-scrolling adventure game in Singlish. A storm separates Kasun and Nethmi; the player crosses three stages, jumps pits, fights animals and a stone monster, and reunites them. Plays with touch buttons or a keyboard.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: 16:9 stage centred, touch pad under it (over it on short landscape) */
+:root{--bg:#071a24;--fg:#f3ead2;--sun:#ffc247;--coral:#ff6b4a;--panel:#10303f;color-scheme:dark;
+--display:"Bangers",Impact,sans-serif;--body:"Nunito",system-ui,sans-serif}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+main{max-width:960px;margin:0 auto;padding-block:12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+#stage{position:relative;aspect-ratio:16/9;width:100%;border-radius:10px;overflow:hidden;background:#000}
+canvas{width:100%;height:100%;display:block}
+#pad{display:flex;justify-content:space-between;gap:12px;padding-top:14px}
+#pad div{display:flex;gap:10px}
+button{font:900 16px var(--body);border:0;cursor:pointer;color:var(--fg);background:var(--panel);touch-action:none}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+#pad button{width:66px;height:66px;border-radius:50%;font-size:24px}
+#pad #hit{background:var(--coral);color:#21080a;font-size:11px;padding:0}
+#pad #jump{background:var(--sun);color:#2a1a00;font-size:11px;padding:0}
+[hidden]{display:none!important}
+#menu{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5%;text-align:center;padding:8px;background:rgba(4,16,24,.62)}
+#menu h1{font:400 clamp(34px,9vw,76px)/1 var(--display);letter-spacing:.04em;margin:0;color:var(--sun);text-shadow:0 4px 0 #7a2b12}
+#menu p{margin:0;font-size:clamp(12px,2.4vw,17px);max-width:34em}
+#btns{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+#btns button{padding:9px 20px;border-radius:999px;background:var(--sun);color:#2a1a00}
+#skip{position:absolute;right:8px;top:8px;padding:6px 14px;border-radius:999px}
+#help{font-size:13px;opacity:.75;text-align:center}
+@media (orientation:landscape) and (max-height:520px){
+ main{padding-block:0;max-width:calc(100vh * 16 / 9 - 10px)}
+ #pad{position:fixed;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));opacity:.75;pointer-events:none}
+ #pad button{pointer-events:auto}#help{display:none}}
+</style>
+<main>
+ <div id="stage"><canvas id="c" width="640" height="360" aria-label="Lost Island game"></canvas>
+  <button id="skip" hidden>මඟ හරින්න ▶▶</button>
+  <div id="menu"><h1 id="mt">LOST ISLAND</h1><p id="mp">කුණාටුවක් දෙන්නව වෙන් කළා. භයානක දූපත හරහා ගිහින් එයාව හොයාගන්න.</p><div id="btns"></div></div>
+ </div>
+ <div id="pad"><div><button id="left" aria-label="වමට">◀</button><button id="right" aria-label="දකුණට">▶</button></div><div><button id="hit">ගහන්න</button><button id="jump">පනින්න</button></div></div>
+ <p id="help">Keyboard: ← → යන්න, Space පනින්න, X ගහන්න. ෆෝන් එක හරවලා සෙල්ලම් කළාම ලස්සනයි.</p>
+</main>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d'),W=640,H=360,GY=300;
+const $=id=>document.getElementById(id);
+const keys={left:0,right:0,jump:0,hit:0};
+let mode='title',t=0,hero='boy',lv=0,p,foes,items,rocks,gaps,cam=0,boss,shake=0,msgT=0,parts=[];
+const NAME={boy:'කසුන්',girl:'නෙත්මි'},other=()=>hero==='boy'?'girl':'boy';
+
+/* ---------- sound ---------- */
+let ac;
+function tone(f,d=.12,type='square',v=.06,slide=0){if(!ac)return;const o=ac.createOscillator(),a=ac.createGain(),n=ac.currentTime;
+ o.type=type;o.frequency.setValueAtTime(f,n);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),n+d);
+ a.gain.setValueAtTime(v,n);a.gain.exponentialRampToValueAtTime(.001,n+d);o.connect(a).connect(ac.destination);o.start();o.stop(n+d)}
+function audio(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+
+/* ---------- drawing ---------- */
+const R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+const C=(x,y,r,c)=>{g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()};
+const E=(x,y,rx,ry,c)=>{g.fillStyle=c;g.beginPath();g.ellipse(x,y,rx,ry,0,0,7);g.fill()};
+const P=(pts,c)=>{g.fillStyle=c;g.beginPath();pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));g.closePath();g.fill()};
+const L=(a,b,c,d,col,w)=>{g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.beginPath();g.moveTo(a,b);g.lineTo(c,d);g.stroke()};
+function txt(s,x,y,size,col='#fff',font='900 '+size+'px Nunito,sans-serif'){g.font=font;g.textAlign='center';g.lineWidth=4;g.strokeStyle='#08151d';g.lineJoin='round';g.strokeText(s,x,y);g.fillStyle=col;g.fillText(s,x,y)}
+
+// x,y = feet
+function person(x,y,who,dir=1,walk=0,swing=0){g.save();g.translate(x,y);g.scale(dir,1);
+ const skin='#c68660',shirt=who==='boy'?'#2f8fe0':'#e8487f',leg=Math.sin(walk)*7;
+ L(-3,-18,-4+leg,-1,'#3b2b22',6);L(3,-18,4-leg,-1,'#3b2b22',6);
+ if(who==='girl'){E(-7,-36,7,15,'#1d120d');P([[-9,-16],[0,-36],[9,-16]],shirt)}
+ R(-8,-36,16,20,shirt);C(0,-45,10,skin);
+ g.fillStyle='#1d120d';g.beginPath();g.arc(0,-47,10.5,Math.PI,0);g.fill();C(4,-44,1.6,'#111');
+ if(swing>0){const a=-1.9+(1-swing/.22)*2.6,hx=6+Math.cos(a)*12,hy=-28+Math.sin(a)*12;L(3,-30,hx,hy,skin,5);L(hx,hy,hx+Math.cos(a)*24,hy+Math.sin(a)*24,'#a9743c',6)}
+ else L(2,-31,8-leg*.6,-20,skin,5);
+ g.restore()}
+function palm(x,y,s=1){L(x,y,x+10*s,y-80*s,'#6b4a2b',9*s);for(const a of[-2.9,-2.2,-1.4,-.7,-.1]){g.strokeStyle='#2f8f4e';g.lineWidth=7*s;g.beginPath();g.moveTo(x+10*s,y-80*s);g.quadraticCurveTo(x+10*s+Math.cos(a)*30*s,y-80*s+Math.sin(a)*40*s,x+10*s+Math.cos(a)*52*s,y-80*s+Math.sin(a)*22*s+18*s);g.stroke()}}
+function sky(a,b){const gr=g.createLinearGradient(0,0,0,H);gr.addColorStop(0,a);gr.addColorStop(1,b);R(0,0,W,H,gr)}
+function sea(y,col,amp){g.fillStyle=col;g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=16)g.lineTo(x,y+Math.sin(x/40+t*3)*amp);g.lineTo(W,H);g.fill()}
+
+/* ---------- intro film ---------- */
+let film=0,thunder=0;
+function boat(x,y,r){g.save();g.translate(x,y);g.rotate(r);P([[-70,-6],[70,-6],[48,26],[-48,26]],'#8b5a2b');L(0,-6,0,-92,'#5c3a1c',5);P([[4,-88],[4,-26],[52,-26]],'#f3ead2');person(-32,-4,'boy');person(30,-4,'girl',-1);g.restore()}
+function drawFilm(){const s=film;let cap='';
+ if(s<5){sky('#4fb4ea','#ffe3a8');C(540,70,34,'#fff2b0');sea(268,'#1d86b0',5);boat(120+s*40,258+Math.sin(t*2)*4,Math.sin(t*2)*.03);cap='කසුන් සහ නෙත්මි මුහුදු සවාරියක් ගියා...'}
+ else if(s<10){sky('#131a2b','#3b4a5e');sea(250,'#17405a',22);if(s<8.6)boat(320+Math.sin(t*3)*30,238+Math.sin(t*4)*18,Math.sin(t*3.4)*.35);else{g.save();g.translate(270-(s-8.6)*90,260);g.rotate(-1);R(-35,-8,70,16,'#8b5a2b');g.restore();g.save();g.translate(370+(s-8.6)*90,265);g.rotate(.8);R(-35,-8,70,16,'#8b5a2b');g.restore()}
+  for(let i=0;i<120;i++){const x=(i*83+t*300)%700-30,y=(i*47+t*700)%360;L(x,y,x-6,y+14,'#a9c4de66',1.5)}
+  if(Math.floor(s*10)%13===0){R(0,0,W,H,'#ffffff55');let x=150+(Math.floor(s)*97)%340,y=0;while(y<220){const nx=x+(Math.random()*50-25);L(x,y,nx,y+40,'#fff',3);x=nx;y+=40}if(t-thunder>.5){thunder=t;tone(90,.5,'sawtooth',.09,-55)}}
+  cap='එක පාරටම දරුණු කුණාටුවක්!'}
+ else if(s<14.5){sky('#1b2436','#4d5d72');sea(230,'#17405a',16);const d=(s-10)*55;for(const[w,x]of[['boy',290-d],['girl',350+d]]){const y=252+Math.sin(t*4+x/50)*9;person(x,y+28,w,w==='boy'?1:-1);R(x-24,y-2,48,12,'#8b5a2b');sea(y+10,'#17405aee',5)}
+  txt(s<12.5?'නෙත්මී!':'කසුන්!',s<12.5?Math.max(70,290-d):Math.min(570,350+d),170,20,'#ffc247');cap='රැල්ල දෙන්නව ඈතට අරන් ගියා.'}
+ else{sky('#ff9e6d','#ffe3a8');sea(238,'#2b93b3',5);R(0,GY,W,60,'#e8c57c');palm(90,GY,1.2);palm(560,GY,1.4);
+  if(s<16){g.save();g.translate(330,GY-6);g.rotate(-1.5);person(0,0,hero);g.restore()}else person(320,GY,hero,1);
+  cap=s<17?'උදේ '+NAME[hero]+' තනියම වෙරළේ ඇහැරුණා...':'"'+NAME[other()]+', මම ඔයාව හොයාගන්නවා!"'}
+ txt(cap,320,340,19);film+=1/60;if(film>20)startLevel(0)}
+
+/* ---------- levels ---------- */
+const LV=[
+ {name:'1. භයානක වෙරළ',sky:['#6fd0f0','#ffe9b0'],ground:'#e8c57c',top:'#f6dc9c',len:2600,gaps:[[700,70],[1300,80],[1900,90]],
+  foes:[['crab',480],['crab',950],['snake',1150],['crab',1580],['snake',1760],['crab',2200],['boar',2380]]},
+ {name:'2. අඳුරු කැලේ',sky:['#123b33','#5a9b5f'],ground:'#4a321f',top:'#3f8a3a',len:3200,gaps:[[600,90],[1100,80],[1650,100],[2350,100]],
+  foes:[['snake',420],['boar',900],['bat',1000],['bat',1450],['boar',1950],['snake',2150],['bat',2250],['boar',2700],['bat',2850],['snake',2980]]},
+ {name:'3. රාක්ෂයාගේ ගුහාව',sky:['#1a0b18','#7a2b1d'],ground:'#2b2029',top:'#6a4a55',len:2500,gaps:[[560,90],[980,100],[1420,100]],
+  foes:[['bat',450],['snake',780],['boar',1220],['bat',1300],['bat',1680]],boss:true}];
+const KIND={crab:{w:30,h:20,hp:1,v:45},snake:{w:40,h:18,hp:2,v:60},boar:{w:46,h:30,hp:3,v:75},bat:{w:30,h:18,hp:1,v:70}};
+function startLevel(i){lv=i;const d=LV[i];mode='play';cam=0;shake=0;parts=[];rocks=[];msgT=2.5;
+ $('menu').hidden=true;$('skip').hidden=true;
+ p={x:80,y:GY,vx:0,vy:0,dir:1,hp:5,on:true,swing:0,cool:0,inv:0,walk:0,safe:80,jh:0};
+ gaps=d.gaps;foes=d.foes.map(([k,x])=>({k,x,y:k==='bat'?235:GY,home:x,dir:-1,hit:0,dead:false,...KIND[k]}));
+ items=d.gaps.map(([x,w])=>({x:x+w/2,y:215,got:false}));
+ boss=d.boss?{x:2330,y:GY,vy:0,hp:18,max:18,cool:2,hit:0,awake:false,dir:-1,w:70,h:100,jump:4}:null}
+const overGap=x=>gaps.some(([a,w])=>x>a&&x<a+w);
+function burst(x,y,c){for(let i=0;i<10;i++)parts.push({x,y,vx:Math.random()*200-100,vy:-Math.random()*180,l:.6,c})}
+function hurt(from){if(p.inv>0)return;p.hp--;p.inv=1.3;p.vy=-230;p.on=false;p.vx=p.x<from?-220:220;shake=.25;tone(160,.25,'sawtooth',.1,-100);if(p.hp<=0)lose()}
+function update(dt){const d=LV[lv];
+ const mv=keys.right-keys.left;if(mv)p.dir=mv;
+ p.vx+=(mv*170-p.vx)*Math.min(1,dt*(p.on?14:6));
+ if(keys.jump&&!p.jh&&p.on){p.vy=-440;p.on=false;tone(330,.15,'square',.05,300)}p.jh=keys.jump;
+ p.cool-=dt;p.swing-=dt;p.inv-=dt;msgT-=dt;shake-=dt;
+ if(keys.hit&&p.cool<=0){p.swing=.22;p.cool=.33;tone(220,.08,'triangle',.08,-120)}
+ p.x=Math.max(cam+12,Math.min(d.len,p.x+p.vx*dt));p.walk+=Math.abs(p.vx)*dt*.1;
+ p.vy+=1100*dt;p.y+=p.vy*dt;
+ if(p.y>=GY&&!overGap(p.x)&&p.y-p.vy*dt<=GY+4){p.y=GY;p.vy=0;p.on=true;if(!overGap(p.x-30)&&!overGap(p.x+30))p.safe=p.x}else p.on=false;
+ if(p.y>H+60){p.hp--;tone(120,.4,'sawtooth',.1,-80);if(p.hp<=0)return lose();p.x=p.safe;p.y=GY;p.vy=p.vx=0;p.inv=1.3;cam=Math.max(0,Math.min(cam,p.x-100))}
+ const reach=(x,y,w,h)=>p.swing>.08&&(x-p.x)*p.dir>-10&&Math.abs(x-p.x)<46+w/2&&y>p.y-70&&y-h<p.y+6;
+ for(const f of foes){if(f.dead)continue;f.hit-=dt;
+  if(Math.abs(f.x-p.x)<420){
+   if(f.k==='bat'){f.x+=Math.sign(p.x-f.x||1)*f.v*dt;f.y=245+Math.sin(t*3+f.home)*38;f.dir=Math.sign(p.x-f.x)||1}
+   else{const charge=f.k==='boar'&&Math.abs(f.x-p.x)<180&&f.hit<=0;if(charge)f.dir=Math.sign(p.x-f.x)||1;
+    const nx=f.x+f.dir*f.v*(charge?1.5:1)*dt;
+    if(overGap(nx+f.dir*f.w/2)||Math.abs(nx-f.home)>160)f.dir*=-1;else f.x=nx}}
+  if(f.hit<=0&&reach(f.x,f.y,f.w,f.h)){f.hp--;f.hit=.3;f.x+=p.dir*22;if(overGap(f.x)&&f.k!=='bat')f.x-=p.dir*22;tone(520,.08);burst(f.x,f.y-f.h/2,'#fff3b0')}
+  else if(Math.abs(f.x-p.x)<f.w/2+9&&p.y>f.y-f.h&&p.y-46<f.y){
+   if(p.vy>60&&p.y<f.y-f.h/2+8){f.hp--;f.hit=.3;p.vy=-300;tone(420,.1)}else if(f.hit<=0)hurt(f.x)}
+  if(f.hp<=0){f.dead=true;burst(f.x,f.y-10,'#ff6b4a');tone(700,.2,'square',.06,-500)}}
+ for(const it of items)if(!it.got&&Math.abs(it.x-p.x)<20&&Math.abs(it.y-(p.y-28))<36){it.got=true;p.hp=Math.min(5,p.hp+1);tone(880,.2,'sine',.1,400)}
+ if(boss&&boss.hp>0){const b=boss;if(!b.awake&&p.x>1950){b.awake=true;msgT=2.5;shake=.6;tone(70,.9,'sawtooth',.12,-30)}
+  if(b.awake){b.hit-=dt;b.cool-=dt;b.jump-=dt;b.dir=Math.sign(p.x-b.x)||1;const rage=b.hp<=b.max/2?1.5:1;
+   if(Math.abs(p.x-b.x)>70)b.x+=b.dir*38*rage*dt;
+   if(b.jump<=0&&b.y>=GY){b.vy=-420;b.jump=4.5/rage}
+   const air=b.y<GY;b.vy+=1100*dt;b.y=Math.min(GY,b.y+b.vy*dt);if(air&&b.y>=GY){b.vy=0;shake=.3;tone(60,.3,'sawtooth',.12);if(p.on&&Math.abs(p.x-b.x)<130)hurt(b.x)}
+   if(b.cool<=0){b.cool=2.4/rage;rocks.push({x:b.x+b.dir*40,y:GY-14,vx:b.dir*190*rage,r:13});tone(140,.15,'square',.08,-60)}
+   if(b.hit<=0&&reach(b.x,b.y,b.w,b.h)){b.hp--;b.hit=.35;burst(b.x-b.dir*30,p.y-30,'#ffc247');tone(300,.1,'square',.1,-150);if(b.hp<=0){burst(b.x,b.y-50,'#ff6b4a');burst(b.x,b.y-30,'#ffc247');shake=.8;tone(200,1,'sawtooth',.12,-160);rocks=[]}}
+   else if(Math.abs(p.x-b.x)<40&&p.y>b.y-b.h)hurt(b.x)}}
+ for(const r of rocks){r.x+=r.vx*dt;if(Math.abs(r.x-p.x)<r.r+8&&p.y>r.y-r.r)hurt(r.x)}
+ rocks=rocks.filter(r=>Math.abs(r.x-p.x)<700);
+ for(const q of parts){q.x+=q.vx*dt;q.y+=q.vy*dt;q.vy+=500*dt;q.l-=dt}parts=parts.filter(q=>q.l>0);
+ if(mode!=='play')return;
+ let target=p.x-230;if(boss&&boss.awake&&boss.hp>0)target=1930;
+ target=Math.max(0,Math.min(d.len+120-W,target));cam+=(target-cam)*Math.min(1,dt*5);
+ if(p.x>=d.len-10&&(!boss||boss.hp<=0)){if(lv<2){mode='clear';tone(660,.4,'triangle',.1,500);menu('අදියර ඉවරයි!',NAME[other()]+'ගේ අඩි සලකුණු තව ඉස්සරහට යනවා...',[['ඊළඟ අදියරට',()=>startLevel(lv+1)]])}else{mode='end';film=0;$('menu').hidden=true}}}
+
+function drawFoe(f){const x=f.x,y=f.y,flash=f.hit>0;g.save();g.translate(x,y);g.scale(f.dir,1);
+ if(f.k==='crab'){for(const s of[-1,1]){for(const i of[6,11,15])L(s*i,-8,s*(i+5),0,'#b83a24',3);C(s*17,-18+Math.sin(t*8)*2,6,flash?'#fff':'#e2502f')}E(0,-10,15,10,flash?'#fff':'#e2502f');C(-4,-20,3,'#fff');C(5,-20,3,'#fff');C(-4,-20,1.5,'#000');C(5,-20,1.5,'#000')}
+ else if(f.k==='snake'){for(let i=0;i<6;i++)C(-18+i*7,-6+Math.sin(t*9+i)*3,6,flash?'#fff':i%2?'#7fae2d':'#587d1c');C(22,-13,8,flash?'#fff':'#7fae2d');C(25,-15,2,'#ffd400');L(29,-11,36,-10,'#e4243f',2)}
+ else if(f.k==='boar'){for(const i of[-15,-6,8,16])L(i,-10,i+Math.sin(t*14+i)*4,0,'#2e1c14',5);E(0,-18,23,14,flash?'#fff':'#6d452f');C(19,-20,11,flash?'#fff':'#7d5238');E(29,-17,5,6,'#c98d7a');L(24,-12,31,-22,'#fff',3);C(21,-24,2,'#ff3b30');for(let i=-16;i<10;i+=6)L(i,-29,i+3,-37,'#2e1c14',3)}
+ else{const w=Math.sin(t*16)*11,c=flash?'#fff':'#4b2a63';P([[-4,-10],[-28,-18-w],[-20,-6],[-12,-9]],c);P([[4,-10],[28,-18-w],[20,-6],[12,-9]],c);C(0,-9,9,c);P([[-7,-15],[-5,-24],[-1,-17]],c);P([[7,-15],[5,-24],[1,-17]],c);C(-3,-11,2,'#ff3b30');C(3,-11,2,'#ff3b30')}
+ g.restore()}
+function drawBoss(){const b=boss;if(b.hp<=0)return;g.save();g.translate(b.x,b.y);g.scale(b.dir,1);const c=b.hit>.2?'#fff':b.hp<=9?'#8a3a3a':'#5d5566';
+ R(-30,-26,22,26,c);R(8,-26,22,26,c);P([[-42,-28],[-36,-82],[0,-96],[38,-80],[40,-28]],c);C(8,-90,24,c);
+ P([[-10,-108],[-24,-134],[2,-112]],'#e8dcc0');P([[22,-108],[40,-132],[28,-102]],'#e8dcc0');C(4,-94,5,'#ffcb2b');C(22,-94,5,'#ffcb2b');R(0,-80,28,8,'#220');for(let i=2;i<26;i+=8)P([[i,-80],[i+3,-73],[i+6,-80]],'#fff');
+ L(-36,-70,-50,-30+Math.sin(t*3)*5,c,17);L(34,-70,52,-38-Math.sin(t*3)*5,c,17);L(-20,-60,-6,-44,'#ff7a2b',3);L(-6,-44,-16,-32,'#ff7a2b',3);g.restore()}
+function drawWorld(){const d=LV[lv];sky(...d.sky);
+ if(lv===0){C(520,66,32,'#fff4b8');R(0,230,W,70,'#2b9cc0');for(let i=0;i<14;i++){const x=i*240-cam*.5%240-240;if(x<W+100)palm(x+100,285,.9)}}
+ else if(lv===1){for(let i=-1;i<9;i++){const x=i*110-cam*.25%110;R(x+30,60,22,240,'#0f2f28');C(x+40,70,62,'#14463a')}for(let i=-1;i<7;i++){const x=i*170-cam*.55%170;R(x+60,110,16,190,'#2c2015');C(x+68,108,44,'#1f5a36')}}
+ else{for(let i=-1;i<8;i++){const x=i*140-cam*.3%140;P([[x,300],[x+70,120],[x+140,300]],'#3a1420');P([[x+40,0],[x+62,70],[x+84,0]],'#22101c')}for(let i=0;i<30;i++)C((i*97-cam*.6)%W+(i*97<cam*.6?W:0),(i*53-t*30)%280+280*((i*53-t*30)<0),2,'#ff9a3c')}
+ g.save();g.translate(-cam+(shake>0?Math.random()*6-3:0),0);
+ let x=cam-40;const end=cam+W+40;
+ const seg=(a,b)=>{if(b>a){R(a,GY,b-a,60,d.ground);R(a,GY,b-a,9,d.top)}};
+ for(const[a,w]of gaps){if(a>x&&a<end){seg(x,a);x=a+w;if(lv===0)R(a,GY+22,w,38,'#1d86b0');else if(lv===2)R(a,GY+30,w,30,'#ff6a1f')}}seg(x,end);
+ if(!d.boss){R(d.len,GY-70,7,70,'#6b4a2b');P([[d.len+7,GY-70],[d.len+46,GY-58],[d.len+7,GY-46]],'#ffc247')}
+ else{const px=d.len+30;person(px,GY,other(),-1);if(boss.hp>0){for(let i=-22;i<=22;i+=11)L(px+i,GY-72,px+i,GY,'#b8a27a',4);R(px-28,GY-76,56,7,'#8b6a3b');txt('උදව් කරන්න!',px,GY-86,13,'#ffc247')}}
+ for(const it of items)if(!it.got){const y=it.y+Math.sin(t*3+it.x)*4;C(it.x,y,9,'#ff9f1c');E(it.x+4,y-10,6,3,'#4caf50')}
+ foes.forEach(f=>!f.dead&&drawFoe(f));if(boss)drawBoss();
+ for(const r of rocks){C(r.x,r.y,r.r,'#8a7a7a');C(r.x-4,r.y-3,4,'#5d5050')}
+ if(!(p.inv>0&&Math.floor(t*12)%2))person(p.x,p.y,hero,p.dir,p.on&&Math.abs(p.vx)>20?p.walk:p.on?0:1.5,p.swing);
+ for(const q of parts)R(q.x,q.y,4,4,q.c);
+ g.restore();
+ for(let i=0;i<5;i++){const x=22+i*24,c=i<p.hp?'#ff4d5e':'#00000066';C(x-4,20,6,c);C(x+4,20,6,c);P([[x-10,22],[x,34],[x+10,22]],c)}
+ txt(d.name,540,26,14);
+ if(boss&&boss.awake&&boss.hp>0){txt('ගල් රාක්ෂයා',320,52,15,'#ffc247');R(170,60,300,10,'#000a');R(170,60,300*boss.hp/boss.max,10,'#ff4d5e')}
+ if(msgT>0)txt(boss&&boss.awake?'රාක්ෂයාව පරද්දන්න!':d.name,320,140,28,'#ffc247')}
+function drawEnd(){film+=1/60;sky('#ff7e6b','#ffd98a');C(320,210,60,'#fff0b0');sea(240,'#2b93b3',5);R(0,GY,W,60,'#e8c57c');palm(80,GY,1.3);palm(575,GY,1.1);
+ const k=Math.min(1,film/3),a=120+180*k,b=520-180*k;person(a,GY,hero,1,k<1?t*10:0);person(b,GY,other(),-1,k<1?t*10:0);
+ if(k>=1)for(let i=0;i<6;i++){const y=230-((film*40+i*35)%200),x=320+Math.sin(film*2+i)*40;C(x-4,y,5,'#ff4d6d');C(x+4,y,5,'#ff4d6d');P([[x-9,y+1],[x,y+12],[x+9,y+1]],'#ff4d6d')}
+ txt(k<1?NAME[other()]+'!!':'අන්තිමේදී දෙන්නට දෙන්නව හම්බුණා!',320,345,20);
+ if(film>6&&$('menu').hidden)menu('අවසානයි',NAME[hero]+' සහ '+NAME[other()]+' ආයෙ එකතු වුණා. ඔයා දිනුවා!',[['ආයෙ සෙල්ලම් කරන්න',title]])}
+
+/* ---------- menus ---------- */
+function menu(h,msg,btns){$('mt').textContent=h;$('mp').textContent=msg;$('btns').replaceChildren(...btns.map(([label,fn])=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>{audio();b.blur();fn()};return b}));$('menu').hidden=false}
+function intro(who){hero=who;mode='film';film=0;$('menu').hidden=true;$('skip').hidden=false}
+function title(){mode='title';$('skip').hidden=true;menu('LOST ISLAND','කුණාටුවක් දෙන්නව වෙන් කළා. කවුද වෙන්න ඕන?',[['කසුන් (කොල්ලා)',()=>intro('boy')],['නෙත්මි (කෙල්ල)',()=>intro('girl')]])}
+function lose(){if(mode!=='play')return;mode='lost';menu('පැරදුණා!','බය වෙන්න එපා. '+NAME[other()]+' තාම බලන් ඉන්නවා.',[['ආයෙ උත්සාහ කරන්න',()=>startLevel(lv)],['මුල් පිටුවට',title]])}
+$('skip').onclick=()=>{audio();$('skip').blur();startLevel(0)};
+
+/* ---------- input ---------- */
+const MAP={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',Space:'jump',ArrowUp:'jump',KeyW:'jump',KeyX:'hit',KeyJ:'hit'};
+addEventListener('keydown',e=>{const k=MAP[e.code];if(k&&mode==='play'){keys[k]=1;e.preventDefault()}});
+addEventListener('keyup',e=>{const k=MAP[e.code];if(k)keys[k]=0});
+for(const k of Object.keys(keys)){const b=$(k),off=()=>keys[k]=0;b.addEventListener('pointerdown',e=>{e.preventDefault();audio();keys[k]=1;try{b.setPointerCapture(e.pointerId)}catch(_){}});['pointerup','pointercancel','lostpointercapture'].forEach(n=>b.addEventListener(n,off));b.addEventListener('contextmenu',e=>e.preventDefault())}
+addEventListener('blur',()=>{for(const k in keys)keys[k]=0});
+
+/* ---------- loop ---------- */
+let last=0,acc=0;
+function frame(now){acc+=Math.min(.1,(now-last)/1000||0);last=now;
+ while(acc>=1/60){acc-=1/60;t+=1/60;
+  if(mode==='title'){sky('#1b2a4a','#e0805a');C(470,190,46,'#ffd27a');sea(240,'#14506b',7);P([[170,250],[260,170],[320,215],[380,150],[480,250]],'#0d2b2a');palm(230,215,.7);palm(420,200,.8)}
+  else if(mode==='film')drawFilm();
+  else if(mode==='end')drawEnd();
+  else{if(mode==='play')update(1/60);drawWorld()}}
+ requestAnimationFrame(frame)}
+title();requestAnimationFrame(frame);
+</script>
+<!--lost-island-end-->
